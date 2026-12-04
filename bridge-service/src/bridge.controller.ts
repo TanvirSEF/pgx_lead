@@ -1,8 +1,10 @@
 import type { Request, Response } from 'express'
+import Stripe from 'stripe'
 import { config, getConfiguredWebhookSecrets } from './config.js'
 import { bridgeService } from './bridge.service.js'
 import { openRedirectUrl } from './cloaking.js'
-import { getStripeClient } from './stripe.js'
+import { getCombinedWebhookSecrets, syncRuntimeStripeConfig } from './runtimeConfig.js'
+import { ensureStripeConfigForMode, getStripeClient } from './stripe.js'
 
 export async function initiateHandler(req: Request, res: Response): Promise<void> {
   const configuredSecret = config.gatewayBridgeSecret.trim()
@@ -56,7 +58,8 @@ export async function sessionStatusHandler(req: Request, res: Response): Promise
   }
 
   try {
-    const status = await bridgeService.getSessionStatus(sessionId)
+    const overrideKey = String(req.headers['x-stripe-secret-key'] || '').trim() || undefined
+    const status = await bridgeService.getSessionStatus(sessionId, overrideKey)
     res.status(200).json(status)
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Failed to retrieve Stripe session status' })
@@ -203,9 +206,8 @@ export function returnHandler(req: Request, res: Response): void {
 }
 
 export async function webhookHandler(req: Request, res: Response): Promise<void> {
-  const stripe = getStripeClient()
   const sig = req.headers['stripe-signature'] as string | undefined
-  const webhookSecrets = getConfiguredWebhookSecrets()
+  let webhookSecrets = getCombinedWebhookSecrets(getConfiguredWebhookSecrets())
 
   let event: any = null
   let lastError: Error | null = null
@@ -213,7 +215,20 @@ export async function webhookHandler(req: Request, res: Response): Promise<void>
   if (sig && webhookSecrets.length > 0) {
     for (const secret of webhookSecrets) {
       try {
-        event = stripe.webhooks.constructEvent(req.body, sig, secret)
+        event = Stripe.webhooks.constructEvent(req.body, sig, secret)
+        if (event) break
+      } catch (err: any) {
+        lastError = err
+      }
+    }
+  }
+
+  if (!event && sig) {
+    await syncRuntimeStripeConfig(true)
+    webhookSecrets = getCombinedWebhookSecrets(getConfiguredWebhookSecrets())
+    for (const secret of webhookSecrets) {
+      try {
+        event = Stripe.webhooks.constructEvent(req.body, sig, secret)
         if (event) break
       } catch (err: any) {
         lastError = err
@@ -327,6 +342,7 @@ export async function webhookHandler(req: Request, res: Response): Promise<void>
       let resolvedSessionId: string | undefined
       try {
         const modeHint = paymentIntent.livemode ? 'live' : 'test'
+        await ensureStripeConfigForMode(modeHint)
         const sessions = await getStripeClient(modeHint).checkout.sessions.list({
           payment_intent: paymentIntent.id,
           limit: 1,

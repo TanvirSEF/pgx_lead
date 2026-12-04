@@ -1,5 +1,5 @@
 import { config } from './config.js'
-import { getStripeClient } from './stripe.js'
+import { ensureStripeConfigForMode, getStripeClient } from './stripe.js'
 import {
   sanitizeOrderNumber,
   resolveCloakedLeadProduct,
@@ -19,6 +19,7 @@ export interface InitiateCheckoutInput {
   successUrl?: string
   cancelUrl?: string
   mode?: 'test' | 'live'
+  stripeSecretKey?: string
 }
 
 export interface InitiateCheckoutResult {
@@ -58,7 +59,8 @@ export class BridgeService {
    */
   async initiateCheckout(input: InitiateCheckoutInput): Promise<InitiateCheckoutResult> {
     const targetMode = input.mode === 'live' ? 'live' : input.mode === 'test' ? 'test' : undefined
-    const stripe = getStripeClient(targetMode)
+    await ensureStripeConfigForMode(targetMode, input.stripeSecretKey)
+    const stripe = getStripeClient(targetMode, input.stripeSecretKey)
 
     const unitAmountCents = Math.round(input.amount * 100)
     if (unitAmountCents < 50) {
@@ -198,9 +200,10 @@ export class BridgeService {
   /**
    * Queries Stripe directly for a Checkout Session's current payment/failure status
    */
-  async getSessionStatus(sessionId: string) {
+  async getSessionStatus(sessionId: string, overrideSecretKey?: string) {
     const modeHint = sessionId.startsWith('cs_live_') ? 'live' : sessionId.startsWith('cs_test_') ? 'test' : undefined
-    const stripe = getStripeClient(modeHint)
+    await ensureStripeConfigForMode(modeHint, overrideSecretKey)
+    const stripe = getStripeClient(modeHint, overrideSecretKey)
 
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ['payment_intent'],
