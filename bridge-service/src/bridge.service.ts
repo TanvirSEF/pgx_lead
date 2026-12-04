@@ -93,6 +93,7 @@ export class BridgeService {
     // 5. Create Stripe Checkout Session with Dynamic Payment Methods (no hardcoded payment_method_types)
     const sessionParams: Record<string, any> = {
       mode: 'payment',
+      expires_at: Math.floor(Date.now() / 1000) + 60 * 60,
       payment_method_options: {
         card: {
           request_three_d_secure: 'any',
@@ -206,14 +207,37 @@ export class BridgeService {
     const stripe = getStripeClient(modeHint, overrideSecretKey)
 
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
-      expand: ['payment_intent'],
+      expand: ['payment_intent', 'payment_intent.latest_charge'],
     })
 
     const pi =
       typeof session.payment_intent === 'object' && session.payment_intent !== null
         ? (session.payment_intent as any)
         : null
+    const latestCharge =
+      pi && typeof pi.latest_charge === 'object' && pi.latest_charge !== null
+        ? (pi.latest_charge as any)
+        : null
     const lastErr = pi?.last_payment_error
+    const outcome = latestCharge?.outcome
+    const isRadarBlocked =
+      outcome?.type === 'blocked' ||
+      outcome?.type === 'manual_review' ||
+      Boolean(latestCharge?.failure_code && /fraud|block/i.test(String(latestCharge.failure_code)))
+    const hasChargeFailure = latestCharge?.status === 'failed' && Boolean(latestCharge?.failure_code || latestCharge?.failure_message)
+    const hasPaymentError = Boolean(lastErr) || isRadarBlocked || hasChargeFailure
+
+    const failureReason =
+      lastErr?.message ||
+      latestCharge?.failure_message ||
+      (isRadarBlocked ? outcome?.seller_message || 'Payment blocked by Stripe risk filter' : undefined) ||
+      (session.status === 'expired' ? 'Checkout session expired without payment' : undefined)
+    const declineCode =
+      lastErr?.decline_code ||
+      lastErr?.code ||
+      latestCharge?.failure_code ||
+      (isRadarBlocked ? outcome?.reason || 'blocked' : undefined) ||
+      (session.status === 'expired' ? 'checkout.session.expired' : undefined)
 
     return {
       sessionId: session.id,
@@ -221,17 +245,21 @@ export class BridgeService {
       paymentStatus: session.payment_status,
       paymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : pi?.id,
       paymentIntentStatus: pi?.status || null,
-      hasPaymentError: Boolean(lastErr),
-      failureReason:
-        lastErr?.message || (session.status === 'expired' ? 'Checkout session expired without payment' : undefined),
-      declineCode:
-        lastErr?.decline_code ||
-        lastErr?.code ||
-        (session.status === 'expired' ? 'checkout.session.expired' : undefined),
+      hasPaymentError,
+      failureReason,
+      declineCode,
       grossAmount: (session.amount_total || 0) / 100,
       currency: (session.currency || 'USD').toUpperCase(),
-      customerEmail: session.customer_details?.email || session.customer_email || undefined,
-      customerName: session.customer_details?.name || undefined,
+      customerEmail:
+        session.customer_details?.email ||
+        session.customer_email ||
+        pi?.receipt_email ||
+        latestCharge?.billing_details?.email ||
+        undefined,
+      customerName:
+        session.customer_details?.name ||
+        latestCharge?.billing_details?.name ||
+        undefined,
     }
   }
 }

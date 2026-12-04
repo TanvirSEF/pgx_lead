@@ -334,46 +334,62 @@ export async function webhookHandler(req: Request, res: Response): Promise<void>
         },
       })
     }
-  } else if (event.type === 'payment_intent.payment_failed') {
-    const paymentIntent = event.data.object
-    const metadata = paymentIntent.metadata || {}
+  } else if (event.type === 'payment_intent.payment_failed' || event.type === 'charge.failed') {
+    const obj = event.data.object as any
+    const isCharge = event.type === 'charge.failed'
+    const metadata = obj.metadata || {}
     const merchantRefId = metadata.cid
     if (merchantRefId) {
+      const piId = isCharge
+        ? (typeof obj.payment_intent === 'string' ? obj.payment_intent : obj.payment_intent?.id)
+        : obj.id
       let resolvedSessionId: string | undefined
-      try {
-        const modeHint = paymentIntent.livemode ? 'live' : 'test'
-        await ensureStripeConfigForMode(modeHint)
-        const sessions = await getStripeClient(modeHint).checkout.sessions.list({
-          payment_intent: paymentIntent.id,
-          limit: 1,
-        })
-        resolvedSessionId = sessions.data[0]?.id
-      } catch (err: any) {
-        console.warn(`[PGX Leads Webhook] Could not resolve session for failed PI ${paymentIntent.id}: ${err.message}`)
+      if (piId) {
+        try {
+          const modeHint = obj.livemode ? 'live' : 'test'
+          await ensureStripeConfigForMode(modeHint)
+          const sessions = await getStripeClient(modeHint).checkout.sessions.list({
+            payment_intent: piId,
+            limit: 1,
+          })
+          resolvedSessionId = sessions.data[0]?.id
+        } catch (err: any) {
+          console.warn(`[PGX Leads Webhook] Could not resolve session for ${event.type} (${obj.id}): ${err.message}`)
+        }
       }
 
       const partnerCode = metadata.rid || 'PX'
       const rawOrderId = metadata.oid || ''
       const sku = metadata.sku || ''
       const resellerId = partnerCode === 'AR' ? 'ARXO' : 'admin_root'
-      const lastErr = paymentIntent.last_payment_error
+      const lastErr = isCharge ? null : obj.last_payment_error
+      const outcome = isCharge ? obj.outcome : null
+      const isBlocked = outcome?.type === 'blocked' || outcome?.type === 'manual_review'
 
       await bridgeService.forwardSettlementToGateway({
         status: 'failed',
         stripeSessionId: resolvedSessionId,
-        stripePaymentIntentId: paymentIntent.id,
-        stripeEventId: event.id || paymentIntent.id,
+        stripePaymentIntentId: piId,
+        stripeEventId: event.id || obj.id,
         merchantRefId,
         resellerId,
         orderId: rawOrderId,
         bridgeProfile: 'leads',
-        grossAmount: (paymentIntent.amount || 0) / 100,
-        currency: (paymentIntent.currency || 'USD').toUpperCase(),
-        customerEmail: paymentIntent.receipt_email || undefined,
+        grossAmount: (obj.amount || 0) / 100,
+        currency: (obj.currency || 'USD').toUpperCase(),
+        customerEmail: obj.receipt_email || obj.billing_details?.email || undefined,
+        customerName: obj.billing_details?.name || undefined,
         cloakedProductName: `B2B Intelligence Package (${sku})`,
         realProductName: rawOrderId ? `Order #${rawOrderId.replace(/^ORD-/, '')}` : 'B2B Leads',
-        failureReason: lastErr?.message || 'Card payment declined or blocked by Stripe',
-        declineCode: lastErr?.decline_code || lastErr?.code || 'payment_failed',
+        failureReason:
+          lastErr?.message ||
+          obj.failure_message ||
+          (isBlocked ? outcome?.seller_message || 'Payment blocked by Stripe risk filter' : 'Card payment declined or blocked by Stripe'),
+        declineCode:
+          lastErr?.decline_code ||
+          lastErr?.code ||
+          obj.failure_code ||
+          (isBlocked ? outcome?.reason || 'blocked' : 'payment_failed'),
         metadata: {
           ...metadata,
           source_bridge: 'pgxleads.shop',
