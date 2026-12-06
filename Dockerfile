@@ -4,7 +4,7 @@ FROM node:20-alpine AS build
 WORKDIR /app
 
 # Accept Vite environment variables as build arguments with defaults
-ARG VITE_SUPABASE_URL=http://pgxlead-supabase-d1b84d-72-62-81-204.sslip.io
+ARG VITE_SUPABASE_URL=https://supabase.pgxleads.shop
 ARG VITE_SUPABASE_PUBLISHABLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3OTUxNTY0NjcsImV4cCI6MTg5MzQ1NjAwMCwicm9sZSI6ImFub24iLCJpc3MiOiJzdXBhYmFzZSJ9.vZ1Bqv1riBMfKOFHygrfttR9o88LwkF7KWUjdNBGcLg
 ARG VITE_SUPABASE_PROJECT_ID=pgxlead-supabase
 

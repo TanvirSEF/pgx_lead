@@ -1,7 +1,13 @@
 node_modules
 dist
+bridge-service/node_modules
+bridge-service/dist
 .git
 .gemini
+.env
+.env.*
+!.env.example
+bridge-service/.env
 *.backup
 *.dump
 scratch
