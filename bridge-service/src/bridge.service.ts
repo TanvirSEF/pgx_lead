@@ -20,6 +20,7 @@ export interface InitiateCheckoutInput {
   cancelUrl?: string
   mode?: 'test' | 'live'
   stripeSecretKey?: string
+  threeDSMode?: 'any' | 'automatic'
 }
 
 export interface InitiateCheckoutResult {
@@ -91,12 +92,13 @@ export class BridgeService {
     const cloakedCancelUrl = `${config.bridgeBaseUrl}/api/gateway-bridge/return?status=cancel&redir=${sealedCancel}`
 
     // 5. Create Stripe Checkout Session with Dynamic Payment Methods (no hardcoded payment_method_types)
+    const requestThreeDSecure: 'any' | 'automatic' = input.threeDSMode === 'automatic' ? 'automatic' : 'any'
     const sessionParams: Record<string, any> = {
       mode: 'payment',
       expires_at: Math.floor(Date.now() / 1000) + 60 * 60,
       payment_method_options: {
         card: {
-          request_three_d_secure: 'any',
+          request_three_d_secure: requestThreeDSecure,
         },
       },
       line_items: [
@@ -147,7 +149,7 @@ export class BridgeService {
     }
 
     console.log(
-      `[PGX Leads Bridge] Created session ${session.id} for client ${input.merchantRefId} ($${input.amount} ${currency.toUpperCase()}) [Item: ${cloakedItem.name} | SKU: ${cloakedItem.sku}]`
+      `[PGX Leads Bridge] Created session ${session.id} for client ${input.merchantRefId} ($${input.amount} ${currency.toUpperCase()}) [Item: ${cloakedItem.name} | SKU: ${cloakedItem.sku} | 3DS: ${requestThreeDSecure}]`
     )
 
     const encodedStripeUrl = session.url ? Buffer.from(session.url).toString('base64url') : ''
