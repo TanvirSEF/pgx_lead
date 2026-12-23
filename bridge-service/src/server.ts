@@ -11,6 +11,7 @@ import {
 } from './bridge.controller.js'
 
 const app = express()
+app.set('trust proxy', true)
 
 app.use(cors())
 

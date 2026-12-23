@@ -31,10 +31,20 @@ export function resolveRequestCountry(req: Request): string | undefined {
     }
   }
 
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0]?.trim()
-  const rawIp = forwarded || String(req.headers['x-real-ip'] || '').trim() || req.ip || req.socket?.remoteAddress || ''
-  const cleanIp = rawIp.replace(/^::ffff:/i, '').trim()
-  if (!cleanIp || isPrivateIp(cleanIp)) return undefined
+  const candidateIps: string[] = []
+  for (const hKey of ['cf-connecting-ip', 'true-client-ip', 'x-forwarded-for', 'x-real-ip']) {
+    const rawVal = req.headers[hKey]
+    const strVal = Array.isArray(rawVal) ? rawVal.join(',') : rawVal || ''
+    for (const part of strVal.split(',')) {
+      const cleaned = part.trim().replace(/^::ffff:/i, '')
+      if (cleaned) candidateIps.push(cleaned)
+    }
+  }
+  const sockIp = (req.ip || req.socket?.remoteAddress || '').trim().replace(/^::ffff:/i, '')
+  if (sockIp) candidateIps.push(sockIp)
+
+  const cleanIp = candidateIps.find((ip) => !isPrivateIp(ip))
+  if (!cleanIp) return undefined
 
   try {
     const hit = geoip.lookup(cleanIp)
