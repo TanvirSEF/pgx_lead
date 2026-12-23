@@ -5,6 +5,7 @@ import { bridgeService } from './bridge.service.js'
 import { openRedirectUrl } from './cloaking.js'
 import { getCombinedWebhookSecrets, syncRuntimeStripeConfig } from './runtimeConfig.js'
 import { ensureStripeConfigForMode, getStripeClient } from './stripe.js'
+import { evaluateRelayCountryBlock, renderCountryBlockedHtml } from './countryGuard.js'
 
 export async function initiateHandler(req: Request, res: Response): Promise<void> {
   const configuredSecret = config.gatewayBridgeSecret.trim()
@@ -66,7 +67,16 @@ export async function sessionStatusHandler(req: Request, res: Response): Promise
   }
 }
 
-export function payRelayHandler(req: Request, res: Response): void {
+export async function payRelayHandler(req: Request, res: Response): Promise<void> {
+  const eligibility = await evaluateRelayCountryBlock(req)
+  if (!eligibility.allowed) {
+    console.warn(`[PGX Leads Bridge] Blocked Stripe relay for restricted country: ${eligibility.country}`)
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.status(403).send(renderCountryBlockedHtml(eligibility.message, eligibility.country))
+    return
+  }
+
   const encodedUrl = req.query.s as string
   let targetStripeUrl = config.storefrontUrl
 

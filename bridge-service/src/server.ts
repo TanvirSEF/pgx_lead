@@ -1,6 +1,7 @@
 import express from 'express'
 import cors from 'cors'
 import { config, getConfiguredWebhookSecrets } from './config.js'
+import { syncRuntimeStripeConfig } from './runtimeConfig.js'
 import {
   initiateHandler,
   payRelayHandler,
@@ -84,6 +85,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 })
 
 app.listen(config.port, () => {
+  void syncRuntimeStripeConfig(true)
   console.log(`=======================================================`)
   console.log(` 🚀 PGX Leads Bridge Service running on port ${config.port}`)
   console.log(` 🔗 Bridge Profile: ${config.bridgeProfile} (Stripe Account #2)`)

@@ -1,5 +1,16 @@
 import { config } from './config.js'
 
+export const DEFAULT_STRIPE_COUNTRY_BLOCK_MESSAGE =
+  'Your country is not approved to use Stripe for credit card payments. Please ask host for another payment method.'
+
+export const DEFAULT_STRIPE_BLOCKED_COUNTRIES: readonly string[] = [
+  'EC', 'CU', 'IR', 'KP', 'SY', 'RU', 'BY', 'AF', 'IQ', 'YE', 'LY', 'SD', 'SS', 'SO',
+  'MM', 'ZW', 'CF', 'CD', 'CG', 'ER', 'ML', 'NE', 'BF', 'BI', 'TD', 'GN', 'GW', 'LR',
+  'SL', 'VE', 'BO', 'PY', 'GT', 'HN', 'NI', 'SV', 'HT', 'GY', 'SR', 'BZ', 'JM', 'DO',
+  'NG', 'GH', 'CM', 'CI', 'SN', 'TG', 'BJ', 'PK', 'BD', 'NP', 'LK', 'UZ', 'TM', 'TJ',
+  'KG', 'KH', 'LA', 'MV',
+]
+
 export interface RuntimeBridgeStripeConfig {
   testSecretKey: string
   testWebhookSecret: string
@@ -7,12 +18,28 @@ export interface RuntimeBridgeStripeConfig {
   liveWebhookSecret: string
 }
 
+export interface RuntimeStripeCountryBlockingConfig {
+  enabled: boolean
+  blockedCountries: string[]
+  blockMessage: string
+}
+
 let cachedDbConfig: RuntimeBridgeStripeConfig | null = null
+let cachedCountryBlocking: RuntimeStripeCountryBlockingConfig = {
+  enabled: true,
+  blockedCountries: [...DEFAULT_STRIPE_BLOCKED_COUNTRIES],
+  blockMessage: DEFAULT_STRIPE_COUNTRY_BLOCK_MESSAGE,
+}
 let cachedAt = 0
 const CACHE_TTL_MS = 60_000
 
 export function getCachedRuntimeStripeConfig(): RuntimeBridgeStripeConfig | null {
   return cachedDbConfig
+}
+
+export async function getCountryBlockingConfig(): Promise<RuntimeStripeCountryBlockingConfig> {
+  await syncRuntimeStripeConfig(false)
+  return cachedCountryBlocking
 }
 
 export async function syncRuntimeStripeConfig(force = false): Promise<RuntimeBridgeStripeConfig | null> {
@@ -44,6 +71,7 @@ export async function syncRuntimeStripeConfig(force = false): Promise<RuntimeBri
     const data = (await res.json()) as {
       success?: boolean
       stripe?: Partial<RuntimeBridgeStripeConfig>
+      stripeCountryBlocking?: Partial<RuntimeStripeCountryBlockingConfig>
     }
     if (data?.success && data.stripe) {
       cachedDbConfig = {
@@ -51,6 +79,20 @@ export async function syncRuntimeStripeConfig(force = false): Promise<RuntimeBri
         testWebhookSecret: String(data.stripe.testWebhookSecret || '').trim(),
         liveSecretKey: String(data.stripe.liveSecretKey || '').trim(),
         liveWebhookSecret: String(data.stripe.liveWebhookSecret || '').trim(),
+      }
+      if (data.stripeCountryBlocking) {
+        const list = Array.isArray(data.stripeCountryBlocking.blockedCountries)
+          ? data.stripeCountryBlocking.blockedCountries
+              .map((c) => String(c || '').trim().toUpperCase())
+              .filter((c) => /^[A-Z]{2}$/.test(c))
+          : [...DEFAULT_STRIPE_BLOCKED_COUNTRIES]
+        cachedCountryBlocking = {
+          enabled: data.stripeCountryBlocking.enabled !== false,
+          blockedCountries: list,
+          blockMessage:
+            String(data.stripeCountryBlocking.blockMessage || '').trim() ||
+            DEFAULT_STRIPE_COUNTRY_BLOCK_MESSAGE,
+        }
       }
       cachedAt = now
     }

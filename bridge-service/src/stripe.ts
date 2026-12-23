@@ -23,31 +23,32 @@ function resolveStripeKeyForMode(mode?: 'test' | 'live', overrideSecretKey?: str
   const isDefaultLive = /^(sk|rk)_live_/.test(defaultKey)
 
   if (mode === 'test') {
-    if (config.stripeTestSecretKey) return config.stripeTestSecretKey
     if (dbCfg?.testSecretKey && isMatchingModeKey(dbCfg.testSecretKey, 'test')) return dbCfg.testSecretKey
+    if (config.stripeTestSecretKey) return config.stripeTestSecretKey
     if (defaultKey && !isDefaultLive) return defaultKey
     throw new Error('Test/sandbox mode requested on Bridge 2, but STRIPE_TEST_SECRET_KEY is not configured.')
   }
 
   if (mode === 'live') {
-    if (config.stripeLiveSecretKey) return config.stripeLiveSecretKey
     if (dbCfg?.liveSecretKey && isMatchingModeKey(dbCfg.liveSecretKey, 'live')) return dbCfg.liveSecretKey
+    if (config.stripeLiveSecretKey) return config.stripeLiveSecretKey
     if (defaultKey && !isDefaultTest) return defaultKey
     throw new Error('Live mode requested on Bridge 2, but STRIPE_LIVE_SECRET_KEY (or live STRIPE_SECRET_KEY) is not configured.')
   }
 
   return (
-    config.stripeLiveSecretKey ||
     dbCfg?.liveSecretKey ||
+    config.stripeLiveSecretKey ||
     defaultKey ||
-    config.stripeTestSecretKey ||
     dbCfg?.testSecretKey ||
+    config.stripeTestSecretKey ||
     ''
   )
 }
 
 export async function ensureStripeConfigForMode(mode?: 'test' | 'live', overrideSecretKey?: string): Promise<void> {
   if (overrideSecretKey && isMatchingModeKey(overrideSecretKey.trim(), mode)) return
+  await syncRuntimeStripeConfig(false)
   try {
     resolveStripeKeyForMode(mode)
   } catch {
